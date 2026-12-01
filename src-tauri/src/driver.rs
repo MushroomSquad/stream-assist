@@ -415,7 +415,7 @@ fn actions(
                 let tx = tx.clone();
                 tokio::spawn(async move {
                     let duration_ms = tokio::time::timeout(Duration::from_secs(25), async {
-                        let bin = ytdlp_bin(&app).await.ok_or(())?;
+                        let bin = ytdlp_bin(&app).ok_or(())?;
                         let audio = crate::ytdlp::audio_for_id(&bin, &video_id)
                             .await
                             .map_err(|_| ())?;
@@ -462,9 +462,14 @@ fn actions(
         }
     }
 }
-async fn ytdlp_bin(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    let dir = app.path().app_data_dir().ok()?.join("ytdlp");
-    crate::ytdlp::ensure(&dir).await.ok()
+fn ytdlp_bin(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let name = format!(
+        "yt-dlp-{}{}",
+        env!("TAURI_ENV_TARGET_TRIPLE"),
+        if cfg!(windows) { ".exe" } else { "" }
+    );
+    let path = app.path().resource_dir().ok()?.join(name);
+    path.is_file().then_some(path)
 }
 async fn resolve_step(
     step: crate::model::Step,
@@ -479,7 +484,7 @@ async fn resolve_step(
             .await
             .map_err(|_| ()),
         Step::YouTubeSearch => {
-            let bin = ytdlp_bin(app).await.ok_or(())?;
+            let bin = ytdlp_bin(app).ok_or(())?;
             let hit = crate::ytdlp::search(&bin, query).await.map_err(|_| ())?;
             Ok(hit.map(|hit| Track {
                 source: Source::YouTube { video_id: hit.id },
@@ -605,7 +610,7 @@ fn redeem(
     let sc_secret = c.settings.soundcloud_client_secret.clone();
     let tx = tx.clone();
     tokio::spawn(async move {
-        let bin = ytdlp_bin(&app).await;
+        let bin = ytdlp_bin(&app);
         let creds = match (&sc_id, &sc_secret) {
             (Some(id), Some(secret)) if !id.is_empty() && !secret.is_empty() => {
                 Some((id.as_str(), secret.as_str()))

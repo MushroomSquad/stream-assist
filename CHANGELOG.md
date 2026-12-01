@@ -2,6 +2,11 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [SemVer](https://semver.org/lang/ru/).
 
+## [0.5.1] — 2026-12-01
+
+### Исправлено
+- Закреплённый yt-dlp входит в сборку. Заказ больше не скачивает бинарь при первом воспроизведении.
+
 ## [0.5.0] — 2026-12-01
 
 ### Добавлено
@@ -100,3 +105,4 @@
 
 [0.4.2]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.4.2
 [0.5.0]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.0
+[0.5.1]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.1

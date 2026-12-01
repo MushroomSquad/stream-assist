@@ -30,7 +30,7 @@ Twitch EventSub ─┐                     ┌─► Spotify Web API
 | `player.rs` | Автомат очереди и сторожа. Входы `Input`, выходы `Action` |
 | `driver.rs` | Async-цикл: опрос Spotify, исполнение `Action`, приём выкупов, настройки, reconcile |
 | `music.rs` | Фича «Музыка»: `resolve` (заказ → первый трек и запасные шаги) и `decide` (лимиты → очередь/отказ) |
-| `ytdlp.rs` | Закреплённый yt-dlp: поиск `ytsearch1:` и аудиопоток уже известного ролика |
+| `ytdlp.rs` | Закреплённый yt-dlp из сборки: поиск `ytsearch1:` и аудиопоток уже известного ролика |
 | `soundcloud.rs` | oEmbed ссылки и поиск `GET /tracks` с client credentials |
 | `rules.rs` | Модель правил, миграция, валидация, маршрутизация `route_reward`/`route_chat`, расчёт операций наград |
 | `rewards.rs` | Учёт жизненного цикла наград (`Lifecycle`), исполнители `ensure_reward` и `retire_reward` |

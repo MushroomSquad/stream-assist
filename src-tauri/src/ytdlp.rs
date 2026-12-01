@@ -1,16 +1,7 @@
-use anyhow::{Context, Result, anyhow};
-use serde::Deserialize;
+use anyhow::{Context, Result};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 use tokio::process::Command;
-
-#[derive(Deserialize)]
-struct Pin {
-    version: String,
-    linux_sha256: String,
-    windows_sha256: String,
-}
 
 #[derive(Clone, Debug)]
 pub struct Audio {
@@ -21,73 +12,6 @@ pub struct Audio {
     pub url: String,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
-}
-
-fn pin() -> Result<Pin> {
-    serde_json::from_str(include_str!("../ytdlp.version")).context("ytdlp pin")
-}
-
-fn asset() -> &'static str {
-    if cfg!(windows) {
-        "yt-dlp.exe"
-    } else {
-        "yt-dlp_linux"
-    }
-}
-
-fn expected_hash(pin: &Pin) -> &str {
-    if cfg!(windows) {
-        &pin.windows_sha256
-    } else {
-        &pin.linux_sha256
-    }
-}
-
-pub async fn ensure(dir: &Path) -> Result<std::path::PathBuf> {
-    let pin = pin()?;
-    let path = dir.join(format!("{}-{}", pin.version, asset()));
-    if path.is_file() && hash_ok(&path, expected_hash(&pin))? {
-        return Ok(path);
-    }
-    tokio::fs::create_dir_all(dir).await?;
-    let url = format!(
-        "https://github.com/yt-dlp/yt-dlp/releases/download/{}/{}",
-        pin.version,
-        asset()
-    );
-    let bytes = crate::http::http_client()
-        .get(url)
-        .timeout(Duration::from_secs(120))
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
-    let digest = hex_sha(&bytes);
-    if !digest.eq_ignore_ascii_case(expected_hash(&pin)) {
-        return Err(anyhow!("yt-dlp hash mismatch"));
-    }
-    tokio::fs::write(&path, &bytes).await?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = tokio::fs::metadata(&path).await?.permissions();
-        perms.set_mode(0o755);
-        tokio::fs::set_permissions(&path, perms).await?;
-    }
-    Ok(path)
-}
-
-fn hash_ok(path: &Path, expect: &str) -> Result<bool> {
-    let bytes = std::fs::read(path)?;
-    Ok(hex_sha(&bytes).eq_ignore_ascii_case(expect))
-}
-
-fn hex_sha(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 pub async fn audio_for_id(bin: &Path, video_id: &str) -> Result<Option<Audio>> {

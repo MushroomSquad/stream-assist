@@ -15,6 +15,7 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
 src-tauri/target/
+src-tauri/binaries/
 src-tauri/gen/
 __pycache__/
 

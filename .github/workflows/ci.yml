@@ -46,6 +46,8 @@ jobs:
           workspaces: src-tauri
       - name: Пустая сборка панели для tauri-build
         run: mkdir -p build
+      - name: yt-dlp для сборки
+        run: node .github/scripts/fetch-ytdlp.mjs
       - name: Каталоги для библиотек ONNX
         working-directory: src-tauri
         shell: bash
@@ -71,6 +73,8 @@ jobs:
           workspaces: src-tauri
       - name: Пустая сборка панели для tauri-build
         run: mkdir build
+      - name: yt-dlp для сборки
+        run: node .github/scripts/fetch-ytdlp.mjs
       - name: Каталоги для библиотек ONNX
         working-directory: src-tauri
         shell: bash
