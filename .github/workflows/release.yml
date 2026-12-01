@@ -43,8 +43,12 @@ jobs:
       - name: Каталоги для библиотек ONNX
         shell: bash
         run: |
-          # ort-sys rc.13 делает ссылки в эти каталоги и падает, если их ещё нет.
-          mkdir -p src-tauri/target/debug/examples src-tauri/target/debug/deps src-tauri/target/release/examples src-tauri/target/release/deps
+          # ort-sys rc.13 делает ссылки в examples и deps на две раскладки cargo и падает, если каталога нет.
+          mkdir -p \
+            src-tauri/target/debug/examples src-tauri/target/debug/deps \
+            src-tauri/target/release/examples src-tauri/target/release/deps \
+            src-tauri/target/debug/build/examples src-tauri/target/debug/build/deps \
+            src-tauri/target/release/build/examples src-tauri/target/release/build/deps
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
