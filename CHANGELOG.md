@@ -2,6 +2,11 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [SemVer](https://semver.org/lang/ru/).
 
+## [0.5.3] — 2026-12-01
+
+### Исправлено
+- Запасной плеер находит yt-dlp рядом с приложением. В 0.5.1 бинарь входил в сборку, но программа искала его в каталоге ресурсов и сразу отклоняла заказ.
+
 ## [0.5.2] — 2026-12-01
 
 ### Исправлено
@@ -112,3 +117,4 @@
 [0.5.0]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.0
 [0.5.1]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.1
 [0.5.2]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.2
+[0.5.3]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.3

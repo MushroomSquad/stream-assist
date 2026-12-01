@@ -463,13 +463,33 @@ fn actions(
     }
 }
 fn ytdlp_bin(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    let name = format!(
+    let short = if cfg!(windows) {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    };
+    let triple = format!(
         "yt-dlp-{}{}",
         env!("TAURI_ENV_TARGET_TRIPLE"),
         if cfg!(windows) { ".exe" } else { "" }
     );
-    let path = app.path().resource_dir().ok()?.join(name);
-    path.is_file().then_some(path)
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+    {
+        candidates.push(dir.join(short));
+        candidates.push(dir.join(&triple));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join(short));
+        candidates.push(dir.join(triple));
+    }
+    if let Some(path) = candidates.iter().find(|path| path.is_file()) {
+        return Some(path.clone());
+    }
+    crate::dlog!("music", "yt-dlp not found");
+    None
 }
 async fn resolve_step(
     step: crate::model::Step,
