@@ -100,6 +100,10 @@ impl Db {
             requester: requester.into(),
             redemption: r.cloned(),
             started: false,
+            plan: vec![],
+            origin: crate::model::Origin::Query,
+            direct: false,
+            told: false,
         };
         tx.execute(
             "INSERT INTO queue(item,redemption_id,position)
@@ -112,6 +116,24 @@ impl Db {
             params![serde_json::to_string(&item)?, item.id],
         )?;
         tx.commit()?;
+        Ok(item)
+    }
+
+    pub fn insert_order(
+        &self,
+        track: &crate::model::Track,
+        requester: &str,
+        r: Option<&RedemptionRef>,
+        plan: Vec<crate::model::Step>,
+        origin: crate::model::Origin,
+    ) -> std::result::Result<QueueItem, DbError> {
+        let mut item = self.insert_item(track, requester, r)?;
+        item.plan = plan;
+        item.origin = origin;
+        self.0.execute(
+            "UPDATE queue SET item=?1 WHERE id=?2",
+            params![serde_json::to_string(&item)?, item.id],
+        )?;
         Ok(item)
     }
 

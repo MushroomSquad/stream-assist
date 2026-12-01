@@ -103,20 +103,105 @@
   }};
   function emit(name, value) { for (const fn of listeners.get(name) || []) fn(value); }
   let role = part !== 'queue' && typeof window.obsstudio !== 'undefined' ? 'player' : 'view';
-  let socket, player, itemId, started = false, pending = [];
+  let socket, player, itemId, started = false, pending = [], backend = 'yt', media, scFrame, scWidget, scApi;
   function report(event, extra = {}) {
     if (itemId != null && socket?.readyState === WebSocket.OPEN)
       socket.send(JSON.stringify({ type: 'yt', item_id: itemId, event, ...extra }));
   }
+  function stopMedia() {
+    if (!media) return;
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+  }
+  function stopSc() {
+    if (scWidget) { try { scWidget.pause(); } catch (e) {} }
+  }
+  function ensureMedia() {
+    if (media) return media;
+    media = document.createElement('video');
+    media.muted = true;
+    Object.assign(media.style, { position: 'fixed', left: '-300px', width: '200px', height: '200px' });
+    media.addEventListener('playing', () => {
+      if (backend !== 'media' || started) return;
+      started = true;
+      report('started', { duration_ms: Math.round((media.duration || 0) * 1000) });
+    });
+    media.addEventListener('ended', () => { if (backend === 'media') report('ended'); });
+    media.addEventListener('error', () => { if (backend === 'media') report('error', { code: 0 }); });
+    document.body.append(media);
+    return media;
+  }
+  function soundCloudApi() {
+    if (window.SC) return Promise.resolve();
+    if (!scApi) scApi = new Promise(resolve => {
+      const script = document.createElement('script');
+      script.src = 'https://w.soundcloud.com/player/api.js';
+      script.onload = () => resolve();
+      document.head.append(script);
+    });
+    return scApi;
+  }
+  function playSoundCloud(url) {
+    soundCloudApi().then(() => {
+      if (backend !== 'sc' || !window.SC) return;
+      if (!scFrame) {
+        scFrame = document.createElement('iframe');
+        scFrame.allow = 'autoplay';
+        Object.assign(scFrame.style, { position: 'fixed', left: '-300px', top: '0', width: '200px', height: '200px' });
+        document.body.append(scFrame);
+      }
+      scFrame.src = 'https://w.soundcloud.com/player/?url=' + encodeURIComponent(url) + '&auto_play=true&hide_related=true&show_artwork=false';
+      scWidget = SC.Widget(scFrame);
+      scWidget.bind(SC.Widget.Events.PLAY, () => {
+        if (backend !== 'sc' || started) return;
+        scWidget.getDuration(ms => {
+          if (backend !== 'sc' || started) return;
+          started = true;
+          report('started', { duration_ms: ms || 0 });
+        });
+      });
+      scWidget.bind(SC.Widget.Events.FINISH, () => { if (backend === 'sc') report('ended'); });
+      scWidget.bind(SC.Widget.Events.ERROR, () => { if (backend === 'sc') report('error', { code: 0 }); });
+    });
+  }
   function command(name, data) {
     if (name === 'YtPlay') {
+      backend = 'yt'; stopMedia(); stopSc();
       itemId = data.item_id; started = false;
+      if (!player) { pending.push([name, data]); return; }
       player.mute();
       player.loadVideoById({ videoId: data.video_id, startSeconds: data.start_ms / 1000 });
-    } else if (name === 'YtUnmute') player.unMute();
-    else if (name === 'YtStop') { player.stopVideo(); itemId = null; }
-    else if (name === 'YtPause') player.pauseVideo();
-    else if (name === 'YtResume') player.playVideo();
+    } else if (name === 'MediaPlay') {
+      backend = 'media'; stopSc();
+      if (player) { try { player.stopVideo(); } catch (e) {} }
+      itemId = data.item_id; started = false;
+      const node = ensureMedia();
+      node.muted = true;
+      node.src = '/media/' + data.item_id;
+      node.play().catch(() => report('error', { code: 0 }));
+    } else if (name === 'ScPlay') {
+      backend = 'sc'; stopMedia();
+      if (player) { try { player.stopVideo(); } catch (e) {} }
+      itemId = data.item_id; started = false;
+      playSoundCloud(data.url);
+    } else if (name === 'YtUnmute') {
+      if (backend === 'yt' && player) player.unMute();
+      else if (backend === 'media' && media) media.muted = false;
+      else if (backend === 'sc' && scWidget) scWidget.setVolume(100);
+    } else if (name === 'YtStop') {
+      if (player) player.stopVideo();
+      stopMedia(); stopSc();
+      itemId = null;
+    } else if (name === 'YtPause') {
+      if (backend === 'yt' && player) player.pauseVideo();
+      else if (backend === 'media' && media) media.pause();
+      else if (backend === 'sc' && scWidget) scWidget.pause();
+    } else if (name === 'YtResume') {
+      if (backend === 'yt' && player) player.playVideo();
+      else if (backend === 'media' && media) media.play();
+      else if (backend === 'sc' && scWidget) scWidget.play();
+    }
   }
   if (role === 'player') {
     let container = document.getElementById('sa-youtube');
@@ -134,7 +219,7 @@
               started = true; report('started', { duration_ms: Math.round(instance.getDuration() * 1000) });
             } else if (e.data === YT.PlayerState.ENDED) report('ended');
           },
-          onError() { report('error'); }
+          onError(e) { report('error', { code: e && e.data }); }
         }
       });
     };
@@ -152,8 +237,9 @@
         emit('progress', state.progress_ms); emit('hidden', !state.visible);
       } else if (role === 'player') {
         const name = typeof message === 'string' ? message : Object.keys(message)[0];
-        const value = message[name];
-        if (player) command(name, value); else pending.push([name, value]);
+        const value = typeof message === 'string' ? undefined : message[name];
+        if (name === 'MediaPlay' || name === 'ScPlay' || player) command(name, value);
+        else pending.push([name, value]);
       }
     };
     socket.onclose = (event) => {

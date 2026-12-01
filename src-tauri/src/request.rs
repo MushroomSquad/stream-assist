@@ -4,6 +4,7 @@ use url::Url;
 pub enum RequestInput {
     SpotifyTrack(String),
     YouTube(String),
+    SoundCloud(String),
     Query(String),
     Empty,
 }
@@ -39,6 +40,13 @@ pub fn parse_request(input: &str) -> RequestInput {
                     if !id.is_empty() {
                         return RequestInput::YouTube((*id).into());
                     }
+                }
+            }
+            Some(
+                "soundcloud.com" | "www.soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com",
+            ) => {
+                if !segments.is_empty() && segments.iter().all(|s| !s.is_empty()) {
+                    return RequestInput::SoundCloud(url.to_string());
                 }
             }
             Some("youtube.com" | "www.youtube.com" | "music.youtube.com" | "m.youtube.com") => {
@@ -104,6 +112,14 @@ mod tests {
         assert_eq!(
             parse_request("https://open.spotify.com/album/xyz"),
             Query("https://open.spotify.com/album/xyz".into())
+        );
+        assert_eq!(
+            parse_request("https://soundcloud.com/artist/track?si=1"),
+            SoundCloud("https://soundcloud.com/artist/track?si=1".into())
+        );
+        assert_eq!(
+            parse_request("https://on.soundcloud.com/AbCd"),
+            SoundCloud("https://on.soundcloud.com/AbCd".into())
         );
     }
 }

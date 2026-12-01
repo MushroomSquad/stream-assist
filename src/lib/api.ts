@@ -13,7 +13,7 @@ export type TriggerKind = { kind: 'reward'; title: string; cost: number; cooldow
 export type Trigger = { id: string; enabled: boolean } & TriggerKind;
 export interface Action<C> { enabled: boolean; cfg: C; triggers: Trigger[] }
 export interface Rules { music: Action<{ limits: Limits }>; tts: Action<TtsCfg>; retiring: { action: 'music' | 'tts'; reward_id: string }[]; next_id: number }
-export interface Settings { spotify_local: boolean; rules: Rules; port: number; active_theme: string; youtube_api_key: string | null; obs: { host: string; port: number; password: string | null }; spotify_client_id: string | null }
+export interface Settings { spotify_local: boolean; rules: Rules; port: number; active_theme: string; youtube_api_key: string | null; obs: { host: string; port: number; password: string | null }; spotify_client_id: string | null; soundcloud_client_id: string | null; soundcloud_client_secret?: string | null }
 export const allowedTriggers = { music: ['reward'], tts: ['reward', 'chat_marker'] } as const;
 export interface ThemeMeta { id: string; name: string; author: string; width: number; height: number; parts?: { now: { width: number; height: number }; queue: { width: number; height: number } } }
 export interface DeviceStart { user_code: string; verification_uri: string; interval: number; expires_in: number }
@@ -28,7 +28,7 @@ export const defaultSettings: Settings = {
       { id: 'tts-chat', enabled: false, kind: 'chat_marker', marker: '%' }
     ] }, retiring: [], next_id: 1
   },
-  port: 47821, active_theme: 'underground', youtube_api_key: null, obs: { host: 'localhost', port: 4455, password: null }, spotify_client_id: null
+  port: 47821, active_theme: 'underground', youtube_api_key: null, obs: { host: 'localhost', port: 4455, password: null }, spotify_client_id: null, soundcloud_client_id: null
 };
 function call<T>(name: string, args?: Record<string, unknown>): Promise<T> { return isTauri() ? invoke<T>(name, args) : mockEnabled ? mockCall<T>(name, args) : Promise.reject(new Error('browser')); }
 export const get_state = () => isTauri() || mockEnabled ? call<WidgetState>('get_state') : Promise.resolve(emptyState);

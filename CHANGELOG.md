@@ -2,6 +2,13 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [SemVer](https://semver.org/lang/ru/).
 
+## [0.5.0] — 2026-12-01
+
+### Добавлено
+- Одна цепочка запасных источников с разным стартом: ссылка YouTube, ссылка Spotify, название или ссылка SoundCloud. Шаг YouTube всегда сначала играет официальный плеер, а при запрете встраивания — тот же ролик через закреплённый yt-dlp в источнике OBS. Нет Spotify или ключа SoundCloud — шаг пропускается. Баллы возвращаются один раз, когда список кончился и трек не стартовал.
+- В «Подключениях» появились Client ID и Client Secret SoundCloud. Секрет хранится в системном хранилище.
+- Суточная проверка закреплённого yt-dlp. Если более новый релиз проходит ту же проверку, приложение само поднимает патч-версию, собирается и публикует обновление.
+
 ## [0.4.2] — 2026-11-06
 
 ### Исправлено
@@ -92,3 +99,4 @@
 [0.4.1]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.4.1
 
 [0.4.2]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.4.2
+[0.5.0]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.0

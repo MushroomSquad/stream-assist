@@ -21,5 +21,19 @@ pub fn cancel_text(v: &CancelReason) -> &'static str {
         CancelReason::RemovedByStreamer => "стример удалил заказ",
         CancelReason::TooLong => "трек слишком длинный",
         CancelReason::YtUnavailable => "видео недоступно",
+        CancelReason::Unplayable => "этот ролик нельзя включить",
     }
+}
+pub fn chat_switched(
+    user: &str,
+    source: &crate::model::Source,
+    artist: &str,
+    title: &str,
+) -> String {
+    let place = match source {
+        crate::model::Source::SoundCloud { .. } => "версия со SoundCloud",
+        crate::model::Source::Spotify { .. } => "запись из Spotify",
+        crate::model::Source::YouTube { .. } => "ролик с YouTube",
+    };
+    format!("@{user} играет {place}: «{artist} — {title}»")
 }

@@ -99,6 +99,10 @@ mod tests {
             requester: "viewer".into(),
             redemption: None,
             started: false,
+            plan: vec![],
+            origin: crate::model::Origin::Query,
+            direct: false,
+            told: false,
         }
     }
     #[test]

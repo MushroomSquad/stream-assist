@@ -16,6 +16,7 @@ pub mod rewards;
 pub mod rules;
 pub mod secrets;
 pub mod server;
+pub mod soundcloud;
 pub mod spotify;
 #[cfg(target_os = "linux")]
 pub mod spotify_local;
@@ -23,6 +24,7 @@ pub mod tts;
 pub mod twitch;
 pub mod voice_lab;
 pub mod youtube;
+pub mod ytdlp;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

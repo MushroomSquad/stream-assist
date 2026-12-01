@@ -24,7 +24,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tokio::sync::{mpsc, watch};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -38,6 +38,9 @@ pub struct Settings {
     pub youtube_api_key: Option<String>,
     pub obs: ObsCfg,
     pub spotify_client_id: Option<String>,
+    pub soundcloud_client_id: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub soundcloud_client_secret: Option<String>,
 }
 fn default_spotify_local() -> bool {
     cfg!(target_os = "linux")
@@ -52,6 +55,8 @@ impl Default for Settings {
             youtube_api_key: None,
             obs: ObsCfg::default(),
             spotify_client_id: None,
+            soundcloud_client_id: None,
+            soundcloud_client_secret: None,
         }
     }
 }
@@ -191,6 +196,9 @@ pub fn load_settings(db: &Db) -> Result<(Settings, bool)> {
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     if migrated {
         settings.rules = rules::from_legacy(&raw);
+    }
+    if settings.soundcloud_client_secret.is_none() {
+        settings.soundcloud_client_secret = crate::secrets::load("soundcloud").unwrap_or(None);
     }
     Ok((settings, migrated))
 }
@@ -394,6 +402,123 @@ fn actions(
             Action::YtResume => {
                 let _ = c.ws.out_tx.send(WsOut::YtResume);
             }
+            Action::MediaPlay { item_id } => {
+                let _ = c.ws.out_tx.send(WsOut::MediaPlay { item_id });
+            }
+            Action::ScPlay { item_id, url } => {
+                let _ = c.ws.out_tx.send(WsOut::ScPlay { item_id, url });
+            }
+            Action::Notice(text) => chat(c, text),
+            Action::ResolveDirect { item_id, video_id } => {
+                let app = c.app.clone();
+                let media = c.ws.media.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let duration_ms = tokio::time::timeout(Duration::from_secs(25), async {
+                        let bin = ytdlp_bin(&app).await.ok_or(())?;
+                        let audio = crate::ytdlp::audio_for_id(&bin, &video_id)
+                            .await
+                            .map_err(|_| ())?;
+                        let Some(audio) = audio else {
+                            return Ok(None);
+                        };
+                        media.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                            item_id,
+                            crate::server::MediaGrant {
+                                url: audio.url,
+                                referer: audio.referer,
+                                user_agent: audio.user_agent,
+                            },
+                        );
+                        Ok(Some(audio.duration_ms.unwrap_or(0)))
+                    })
+                    .await
+                    .unwrap_or(Err(()));
+                    let _ = tx.send(Internal::Input(Input::DirectResolved {
+                        item_id,
+                        duration_ms,
+                    }));
+                });
+            }
+            Action::ResolveStep {
+                item_id,
+                step,
+                query,
+            } => {
+                let sp = c.spotify.clone();
+                let app = c.app.clone();
+                let sc_id = c.settings.soundcloud_client_id.clone();
+                let sc_secret = c.settings.soundcloud_client_secret.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let track = tokio::time::timeout(Duration::from_secs(25), async {
+                        resolve_step(step, &query, sp, &app, sc_id, sc_secret).await
+                    })
+                    .await
+                    .unwrap_or(Err(()));
+                    let _ = tx.send(Internal::Input(Input::StepResolved { item_id, track }));
+                });
+            }
+        }
+    }
+}
+async fn ytdlp_bin(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().ok()?.join("ytdlp");
+    crate::ytdlp::ensure(&dir).await.ok()
+}
+async fn resolve_step(
+    step: crate::model::Step,
+    query: &str,
+    sp: Option<Arc<Spotify>>,
+    app: &tauri::AppHandle,
+    sc_id: Option<String>,
+    sc_secret: Option<String>,
+) -> Result<Option<Track>, ()> {
+    match step {
+        Step::YouTube { video_id } => youtube::oembed(&video_id, "https://www.youtube.com")
+            .await
+            .map_err(|_| ()),
+        Step::YouTubeSearch => {
+            let bin = ytdlp_bin(app).await.ok_or(())?;
+            let hit = crate::ytdlp::search(&bin, query).await.map_err(|_| ())?;
+            Ok(hit.map(|hit| Track {
+                source: Source::YouTube { video_id: hit.id },
+                title: hit.title,
+                artist: hit.artist,
+                duration_ms: hit.duration_ms,
+                explicit: None,
+                cover_url: None,
+            }))
+        }
+        Step::Spotify { uri } => {
+            let Some(sp) = sp else {
+                return Ok(None);
+            };
+            let id = uri.rsplit(':').next().unwrap_or(&uri);
+            sp.track(id).await.map(Some).map_err(|_| ())
+        }
+        Step::SpotifySearch => {
+            let Some(sp) = sp else {
+                return Ok(None);
+            };
+            Ok(sp
+                .search_track(query)
+                .await
+                .map_err(|_| ())?
+                .into_iter()
+                .next())
+        }
+        Step::SoundCloud { url } => crate::soundcloud::oembed(&url).await.map_err(|_| ()),
+        Step::SoundCloudSearch => {
+            let (Some(id), Some(secret)) = (
+                sc_id.filter(|value| !value.is_empty()),
+                sc_secret.filter(|value| !value.is_empty()),
+            ) else {
+                return Ok(None);
+            };
+            crate::soundcloud::search(&id, &secret, query)
+                .await
+                .map_err(|_| ())
         }
     }
 }
@@ -475,17 +600,30 @@ fn redeem(
         return;
     }
     let sp = c.spotify.clone();
+    let app = c.app.clone();
+    let sc_id = c.settings.soundcloud_client_id.clone();
+    let sc_secret = c.settings.soundcloud_client_secret.clone();
     let tx = tx.clone();
     tokio::spawn(async move {
-        let res = bounded(async {
+        let bin = ytdlp_bin(&app).await;
+        let creds = match (&sc_id, &sc_secret) {
+            (Some(id), Some(secret)) if !id.is_empty() && !secret.is_empty() => {
+                Some((id.as_str(), secret.as_str()))
+            }
+            _ => None,
+        };
+        let res = tokio::time::timeout(
+            Duration::from_secs(25),
             music::resolve(
                 request::parse_request(&r.user_input),
                 sp.as_deref(),
                 "https://www.youtube.com",
-            )
-            .await
-        })
-        .await;
+                bin.as_deref(),
+                creds,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| Err(anyhow!("resolve timeout")));
         let _ = tx.send(Internal::Msg(DriverMsg::ResolveDone { red: r, res }));
     });
 }
@@ -736,23 +874,34 @@ pub async fn run(mut ctx: DriverCtx, mut rx: mpsc::Receiver<DriverMsg>) {
                     _ => Decision::Reject(i18n::TEXT_SERVICE_DOWN.into()),
                 };
                 match decision {
-                    Decision::Enqueue(t) => {
+                    Decision::Enqueue(order) => {
                         crate::dlog!("music", "redemption={id} outcome=queued");
                         let inserted = ctx
                             .db
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .insert_item(&t, &red.user_login, Some(&red.r));
+                            .insert_order(
+                                &order.track,
+                                &red.user_login,
+                                Some(&red.r),
+                                order.plan,
+                                order.origin,
+                            );
                         match inserted {
                             Ok(item) => {
                                 let aa = player.step(Input::Enqueue(item), now());
                                 actions(&ctx, &player, aa, &tx, &mut polls);
                                 chat(
                                     &ctx,
-                                    i18n::chat_added(&red.user_login, &t.artist, &t.title, {
-                                        let (current, queue) = player.snapshot();
-                                        queue.len() + usize::from(current.is_some())
-                                    }),
+                                    i18n::chat_added(
+                                        &red.user_login,
+                                        &order.track.artist,
+                                        &order.track.title,
+                                        {
+                                            let (current, queue) = player.snapshot();
+                                            queue.len() + usize::from(current.is_some())
+                                        },
+                                    ),
                                 );
                             }
                             Err(crate::db::DbError::Duplicate) => {}
@@ -966,6 +1115,10 @@ fn widget_test_item() -> QueueItem {
         requester: "Stream Assist".into(),
         redemption: None,
         started: true,
+        plan: vec![],
+        origin: Default::default(),
+        direct: false,
+        told: false,
     }
 }
 
@@ -980,6 +1133,7 @@ async fn apply_settings(
     let old = current.clone();
     let (rules, ops) = lifecycle.on_save(&current.rules, incoming.rules);
     incoming.rules = rules;
+    let secret = incoming.soundcloud_client_secret.take();
     if let Err(error) = db
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -997,6 +1151,12 @@ async fn apply_settings(
     if incoming.active_theme != current.active_theme {
         *active_theme.write().unwrap_or_else(|e| e.into_inner()) = incoming.active_theme.clone();
         let _ = ws.out_tx.send(WsOut::Reload);
+    }
+    if let Some(secret) = secret.filter(|value| !value.is_empty()) {
+        let _ = crate::secrets::write("soundcloud", Some(secret.clone())).await;
+        incoming.soundcloud_client_secret = Some(secret);
+    } else {
+        incoming.soundcloud_client_secret = current.soundcloud_client_secret.clone();
     }
     *current = incoming;
     Ok((old, ops))
@@ -1448,6 +1608,10 @@ mod action_order_tests {
                 redemption_id: "redemption".into(),
             }),
             started: false,
+            plan: vec![],
+            origin: Default::default(),
+            direct: false,
+            told: false,
         };
         let mut started = item.clone();
         started.started = true;
@@ -1488,6 +1652,10 @@ mod action_order_tests {
             requester: "viewer".into(),
             redemption: None,
             started: false,
+            plan: vec![],
+            origin: Default::default(),
+            direct: false,
+            told: false,
         };
         let aa = prepare_actions(
             vec![

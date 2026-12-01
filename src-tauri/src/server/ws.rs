@@ -41,6 +41,8 @@ struct YtMessage {
     item_id: i64,
     event: String,
     duration_ms: Option<u64>,
+    #[serde(default)]
+    code: u16,
 }
 async fn session(mut socket: WebSocket, a: App, is_player: bool, is_tts: bool) {
     let mut out = a.out.subscribe();
@@ -176,7 +178,7 @@ fn parse_event(text: &str) -> Option<Input> {
             duration_ms: m.duration_ms?,
         },
         "ended" => YtEvent::Ended,
-        "error" => YtEvent::Error,
+        "error" => YtEvent::Error { code: m.code },
         _ => return None,
     };
     Some(Input::Yt {

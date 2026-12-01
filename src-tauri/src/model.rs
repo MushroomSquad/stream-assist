@@ -4,6 +4,46 @@ use serde::{Deserialize, Serialize};
 pub enum Source {
     Spotify { uri: String },
     YouTube { video_id: String },
+    SoundCloud { url: String },
+}
+
+/// What the viewer actually asked for. A later step that plays something else is announced once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Origin {
+    #[default]
+    Query,
+    YouTube {
+        video_id: String,
+    },
+    Spotify {
+        uri: String,
+    },
+    SoundCloud {
+        url: String,
+    },
+}
+
+/// Remaining attempts after the track currently in `source`. Tried only before the item starts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Step {
+    YouTube { video_id: String },
+    YouTubeSearch,
+    Spotify { uri: String },
+    SpotifySearch,
+    SoundCloud { url: String },
+    SoundCloudSearch,
+}
+
+pub fn same_request(origin: &Origin, source: &Source) -> bool {
+    match (origin, source) {
+        (Origin::Query, _) => true,
+        (Origin::YouTube { video_id }, Source::YouTube { video_id: id }) => video_id == id,
+        (Origin::Spotify { uri }, Source::Spotify { uri: id }) => uri == id,
+        (Origin::SoundCloud { url }, Source::SoundCloud { url: id }) => url == id,
+        _ => false,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -29,6 +69,15 @@ pub struct QueueItem {
     pub requester: String,
     pub redemption: Option<RedemptionRef>,
     pub started: bool,
+    #[serde(default)]
+    pub plan: Vec<Step>,
+    #[serde(default)]
+    pub origin: Origin,
+    /// YouTube is playing through the local stream instead of the embed player.
+    #[serde(default)]
+    pub direct: bool,
+    #[serde(default)]
+    pub told: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

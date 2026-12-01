@@ -24,6 +24,10 @@ async fn main() -> anyhow::Result<()> {
         requester: user.into(),
         redemption: None,
         started: id == 1,
+        plan: vec![],
+        origin: Default::default(),
+        direct: false,
+        told: false,
     };
     // Select a built-in theme for browser previews with THEME=glass (etc.).
     let theme = std::env::var("THEME").unwrap_or_else(|_| "underground".into());

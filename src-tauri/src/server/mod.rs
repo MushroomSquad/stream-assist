@@ -11,8 +11,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
+    time::Duration,
 };
 pub use themes::{ThemeMeta, import_theme_zip, list_themes};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -42,6 +44,55 @@ async fn debug_response(State(a): State<App>, headers: HeaderMap) -> Response {
     )
         .into_response()
 }
+async fn media_stream(State(a): State<App>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    if !host_allowed(&headers, a.port) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let grant = a
+        .media
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned();
+    let Some(grant) = grant else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::limited(3))
+        .build()
+    else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let mut req = client.get(grant.url);
+    if let Some(referer) = grant.referer {
+        req = req.header(header::REFERER, referer);
+    }
+    if let Some(agent) = grant.user_agent {
+        req = req.header(header::USER_AGENT, agent);
+    }
+    if let Some(range) = headers.get(header::RANGE) {
+        req = req.header(header::RANGE, range.clone());
+    }
+    let Ok(upstream) = req.send().await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = upstream.status();
+    let mut builder = Response::builder().status(status);
+    for name in [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+    ] {
+        if let Some(value) = upstream.headers().get(&name) {
+            builder = builder.header(name, value);
+        }
+    }
+    builder
+        .body(axum::body::Body::from_stream(upstream.bytes_stream()))
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
 #[derive(Clone, Debug, Serialize)]
 pub enum WsOut {
     State(WidgetState),
@@ -59,6 +110,13 @@ pub enum WsOut {
     },
     TtsStop,
     Reload,
+    MediaPlay {
+        item_id: i64,
+    },
+    ScPlay {
+        item_id: i64,
+        url: String,
+    },
 }
 #[derive(Debug)]
 pub enum TtsWidgetEvent {
@@ -66,6 +124,12 @@ pub enum TtsWidgetEvent {
     Ended(u64),
     Error(u64),
     Disconnected,
+}
+#[derive(Clone)]
+pub struct MediaGrant {
+    pub url: String,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
 }
 pub struct ServerChannels {
     pub ready: watch::Receiver<bool>,
@@ -75,6 +139,7 @@ pub struct ServerChannels {
     pub tts_rx: Option<mpsc::Receiver<TtsWidgetEvent>>,
     pub yt_rx: mpsc::Receiver<player::Input>,
     pub oauth_rx: mpsc::Receiver<(Result<String, String>, String)>,
+    pub media: Arc<Mutex<HashMap<i64, MediaGrant>>>,
 }
 #[derive(Clone)]
 struct App {
@@ -90,6 +155,7 @@ struct App {
     player: Arc<tokio::sync::Mutex<Option<watch::Sender<bool>>>>,
     tts: mpsc::Sender<TtsWidgetEvent>,
     tts_player: Arc<tokio::sync::Mutex<Option<watch::Sender<bool>>>>,
+    media: Arc<Mutex<HashMap<i64, MediaGrant>>>,
 }
 fn build(
     port: u16,
@@ -104,6 +170,7 @@ fn build(
     let (yt, yt_rx) = mpsc::channel(64);
     let (tts, tts_rx) = mpsc::channel(64);
     let (oauth, oauth_rx) = mpsc::channel(16);
+    let media = Arc::new(Mutex::new(HashMap::new()));
     let app = App {
         debug,
         port,
@@ -117,6 +184,7 @@ fn build(
         player: Arc::default(),
         tts,
         tts_player: Arc::default(),
+        media: media.clone(),
     };
     (
         Router::new()
@@ -141,6 +209,7 @@ fn build(
             .route("/ws", get(ws::upgrade))
             .route("/debug", get(debug_response))
             .route("/callback/spotify", get(callback))
+            .route("/media/{id}", get(media_stream))
             .with_state(app),
         ServerChannels {
             ready: watch::channel(false).1,
@@ -150,6 +219,7 @@ fn build(
             tts_rx: Some(tts_rx),
             yt_rx,
             oauth_rx,
+            media,
         },
     )
 }

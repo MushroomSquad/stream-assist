@@ -373,6 +373,7 @@ async fn widget_survives_poisoned_theme_lock() {
         tts_dir: PathBuf::new(),
         tts,
         tts_player: Arc::default(),
+        media: Arc::default(),
     }))
     .await;
     assert_eq!(response.status(), StatusCode::OK);

@@ -69,3 +69,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
+
+  publish:
+    name: Опубликовать автоматический релиз yt-dlp
+    needs: finalize
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Снять черновик
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          message=$(git log -1 --format=%s)
+          case "$message" in
+            ytdlp:*) gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false ;;
+            *) echo "релиз остаётся черновиком" ;;
+          esac

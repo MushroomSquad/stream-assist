@@ -1,18 +1,27 @@
 use crate::{
     i18n,
     limits::{self, Limits},
-    model::{QueueItem, Source, Track},
+    model::{Origin, QueueItem, Source, Step, Track},
     request::RequestInput,
+    soundcloud,
     spotify::Spotify,
     youtube,
 };
 use anyhow::Result;
+use std::path::Path;
+pub struct Prepared {
+    pub track: Track,
+    pub plan: Vec<Step>,
+    pub origin: Origin,
+}
 pub enum Resolution {
+    Ready(Prepared),
+    /// Kept for callers that already picked one track and only need the limit check.
     Candidates(Vec<Track>),
     NotFound,
 }
 pub enum Decision {
-    Enqueue(Track),
+    Enqueue(Prepared),
     Reject(String),
 }
 
@@ -101,50 +110,113 @@ pub fn normalize_title(s: &str) -> String {
     clean
 }
 
+fn spotify_query(query: &str) -> String {
+    match named_query(query) {
+        Some((artist, title)) => {
+            let literal = |value: &str| value.replace(['"', '\\'], " ");
+            format!(
+                "artist:\"{}\" track:\"{}\"",
+                literal(artist),
+                literal(title)
+            )
+        }
+        None => query.to_string(),
+    }
+}
+
+/// What to try after the first concrete track, for this kind of request.
+pub fn remainder(input: &RequestInput, spotify: bool) -> Vec<Step> {
+    match input {
+        RequestInput::YouTube(_) => vec![Step::SoundCloudSearch],
+        RequestInput::SpotifyTrack(_) => vec![Step::YouTubeSearch, Step::SoundCloudSearch],
+        RequestInput::Query(_) => {
+            let mut steps = vec![];
+            if spotify {
+                steps.push(Step::SpotifySearch);
+            }
+            steps.push(Step::SoundCloudSearch);
+            steps
+        }
+        RequestInput::SoundCloud(_) => {
+            let mut steps = vec![Step::YouTubeSearch];
+            if spotify {
+                steps.push(Step::SpotifySearch);
+            }
+            steps
+        }
+        RequestInput::Empty => vec![],
+    }
+}
+
 pub async fn resolve(
     input: RequestInput,
     sp: Option<&Spotify>,
     yt_base: &str,
+    ytdlp: Option<&Path>,
+    soundcloud_key: Option<(&str, &str)>,
 ) -> Result<Resolution> {
-    let tracks = match input {
-        RequestInput::Empty => vec![],
-        RequestInput::Query(q) => {
-            let search = match named_query(&q) {
-                Some((artist, title)) => {
-                    let literal = |value: &str| value.replace(['"', '\\'], " ");
-                    format!(
-                        "artist:\"{}\" track:\"{}\"",
-                        literal(artist),
-                        literal(title)
-                    )
-                }
-                None => q.clone(),
-            };
-            let candidates = sp
-                .ok_or_else(|| anyhow::anyhow!("Spotify disconnected"))?
-                .search_track(&search)
-                .await?;
-            select_requested_track(&q, candidates)
-        }
-        RequestInput::SpotifyTrack(id) => vec![
-            sp.ok_or_else(|| anyhow::anyhow!("Spotify disconnected"))?
-                .track(&id)
-                .await?,
-        ],
+    let spotify_on = sp.is_some();
+    let plan = remainder(&input, spotify_on);
+    let ready = |track: Track, plan: Vec<Step>, origin: Origin| {
+        Ok(Resolution::Ready(Prepared {
+            track,
+            plan,
+            origin,
+        }))
+    };
+    match input {
+        RequestInput::Empty => Ok(Resolution::NotFound),
         RequestInput::YouTube(id) => {
-            let Some(t) = youtube::oembed(&id, yt_base).await? else {
+            let Some(track) = youtube::oembed(&id, yt_base).await? else {
                 return Ok(Resolution::NotFound);
             };
-            // A direct link selects the source, including the particular video
-            // version. Do not replace it with a Spotify search result.
-            vec![t]
+            ready(track, plan, Origin::YouTube { video_id: id })
         }
-    };
-    Ok(if tracks.is_empty() {
-        Resolution::NotFound
-    } else {
-        Resolution::Candidates(tracks)
-    })
+        RequestInput::SpotifyTrack(id) => {
+            let Some(sp) = sp else {
+                return Ok(Resolution::NotFound);
+            };
+            let track = sp.track(&id).await?;
+            let uri = match &track.source {
+                Source::Spotify { uri } => uri.clone(),
+                _ => format!("spotify:track:{id}"),
+            };
+            ready(track, plan, Origin::Spotify { uri })
+        }
+        RequestInput::SoundCloud(url) => {
+            let Some(track) = soundcloud::oembed(&url).await? else {
+                return Ok(Resolution::NotFound);
+            };
+            ready(track, plan, Origin::SoundCloud { url })
+        }
+        RequestInput::Query(q) => {
+            if let Some(bin) = ytdlp
+                && let Some(hit) = crate::ytdlp::search(bin, &q).await?
+            {
+                let track = Track {
+                    source: Source::YouTube { video_id: hit.id },
+                    title: hit.title,
+                    artist: hit.artist,
+                    duration_ms: hit.duration_ms,
+                    explicit: None,
+                    cover_url: None,
+                };
+                return ready(track, plan, Origin::Query);
+            }
+            if let Some(sp) = sp {
+                let candidates = sp.search_track(&spotify_query(&q)).await?;
+                if let Some(track) = select_requested_track(&q, candidates).into_iter().next() {
+                    return ready(track, vec![Step::SoundCloudSearch], Origin::Query);
+                }
+            }
+            if let Some((id, secret)) = soundcloud_key
+                && let Some(track) = soundcloud::search(id, secret, &q).await?
+            {
+                return ready(track, vec![], Origin::Query);
+            }
+            Ok(Resolution::NotFound)
+        }
+    }
 }
 pub fn decide(
     res: Resolution,
@@ -154,13 +226,20 @@ pub fn decide(
     current: Option<&QueueItem>,
     recent: &[Source],
 ) -> Decision {
-    if let Resolution::Candidates(ts) = res {
-        if let Some(t) = ts.into_iter().next() {
-            match limits::check(limits, &t, requester, queue, current, recent) {
-                Ok(()) => return Decision::Enqueue(t),
-                Err(v) => return Decision::Reject(i18n::violation_text(&v).into()),
-            }
-        }
+    let prepared = match res {
+        Resolution::Ready(prepared) => Some(prepared),
+        Resolution::Candidates(ts) => ts.into_iter().next().map(|track| Prepared {
+            track,
+            plan: vec![],
+            origin: Origin::Query,
+        }),
+        Resolution::NotFound => None,
+    };
+    if let Some(prepared) = prepared {
+        return match limits::check(limits, &prepared.track, requester, queue, current, recent) {
+            Ok(()) => Decision::Enqueue(prepared),
+            Err(v) => Decision::Reject(i18n::violation_text(&v).into()),
+        };
     }
     Decision::Reject(i18n::TEXT_NOT_FOUND.into())
 }
@@ -177,6 +256,34 @@ mod tests {
             explicit: None,
             cover_url: None,
         }
+    }
+    #[test]
+    fn remainder_follows_the_request_kind() {
+        use crate::request::RequestInput;
+        assert!(matches!(
+            remainder(&RequestInput::YouTube("id".into()), true).as_slice(),
+            [Step::SoundCloudSearch]
+        ));
+        assert!(matches!(
+            remainder(&RequestInput::SpotifyTrack("id".into()), false).as_slice(),
+            [Step::YouTubeSearch, Step::SoundCloudSearch]
+        ));
+        assert!(matches!(
+            remainder(&RequestInput::Query("song".into()), true).as_slice(),
+            [Step::SpotifySearch, Step::SoundCloudSearch]
+        ));
+        assert!(matches!(
+            remainder(&RequestInput::Query("song".into()), false).as_slice(),
+            [Step::SoundCloudSearch]
+        ));
+        assert!(matches!(
+            remainder(
+                &RequestInput::SoundCloud("https://soundcloud.com/a/b".into()),
+                true
+            )
+            .as_slice(),
+            [Step::YouTubeSearch, Step::SpotifySearch]
+        ));
     }
     #[test]
     fn explicit_request_selects_requested_song_instead_of_first_artist_hit() {

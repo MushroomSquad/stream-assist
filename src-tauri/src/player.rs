@@ -35,6 +35,16 @@ pub enum Input {
         ev: YtEvent,
     },
     YtPlayerConnected,
+    /// yt-dlp finished for the embed that just returned 150 or 101. `Err` and `Ok(None)` move on.
+    DirectResolved {
+        item_id: i64,
+        duration_ms: Result<Option<u64>, ()>,
+    },
+    /// The next catalog step finished. `Ok(None)` means that step is skipped.
+    StepResolved {
+        item_id: i64,
+        track: Result<Option<crate::model::Track>, ()>,
+    },
     FallbackResolved {
         item_id: i64,
         video_id: Result<Option<String>, ()>,
@@ -48,7 +58,7 @@ pub enum Input {
 pub enum YtEvent {
     Started { duration_ms: u64 },
     Ended,
-    Error,
+    Error { code: u16 },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -66,6 +76,23 @@ pub enum Action {
         video_id: String,
         start_ms: u64,
     },
+    MediaPlay {
+        item_id: i64,
+    },
+    ScPlay {
+        item_id: i64,
+        url: String,
+    },
+    ResolveDirect {
+        item_id: i64,
+        video_id: String,
+    },
+    ResolveStep {
+        item_id: i64,
+        step: crate::model::Step,
+        query: String,
+    },
+    Notice(String),
     YtUnmute,
     YtStop,
     YtPause,
@@ -81,6 +108,7 @@ pub enum CancelReason {
     RemovedByStreamer,
     TooLong,
     YtUnavailable,
+    Unplayable,
 }
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct WidgetState {
@@ -136,10 +164,10 @@ impl Player {
     pub fn snapshot(&self) -> (Option<QueueItem>, Vec<QueueItem>) {
         (self.current.clone(), self.queue.clone())
     }
-    fn yt(&self) -> bool {
+    fn widget(&self) -> bool {
         matches!(
             self.current.as_ref().map(|i| &i.track.source),
-            Some(Source::YouTube { .. })
+            Some(Source::YouTube { .. } | Source::SoundCloud { .. })
         )
     }
     fn progress(&self, now: i64) -> u64 {
@@ -207,6 +235,11 @@ impl Player {
                 a.push(Action::ResolveFallback(i.clone()));
             }
             Source::Spotify { .. } => self.play_spotify(a),
+            Source::YouTube { video_id } if i.direct => {
+                a.push(Action::SpotifyPause);
+                a.push(Action::MediaPlay { item_id: i.id });
+                let _ = video_id;
+            }
             Source::YouTube { video_id } => {
                 a.push(Action::SpotifyPause);
                 a.push(Action::YtPlay {
@@ -215,6 +248,64 @@ impl Player {
                     start_ms: 0,
                 });
             }
+            Source::SoundCloud { url } => {
+                a.push(Action::SpotifyPause);
+                a.push(Action::ScPlay {
+                    item_id: i.id,
+                    url: url.clone(),
+                });
+            }
+        }
+    }
+    fn stop_current(&self, a: &mut Vec<Action>) {
+        if self.widget() {
+            a.push(Action::YtStop);
+        } else {
+            a.push(Action::SpotifyPause);
+        }
+    }
+    fn query_of(item: &QueueItem) -> String {
+        format!("{} — {}", item.track.artist, item.track.title)
+    }
+    fn advance(&mut self, now: i64, a: &mut Vec<Action>) {
+        let Some(item) = self.current.as_ref() else {
+            return;
+        };
+        if item.started {
+            self.next(now, a);
+            return;
+        }
+        self.stop_current(a);
+        if item.plan.is_empty() {
+            Self::cancel(self.current.take().unwrap(), CancelReason::Unplayable, a);
+            self.next(now, a);
+            return;
+        }
+        let item = self.current.as_mut().unwrap();
+        let step = item.plan.remove(0);
+        let query = Self::query_of(item);
+        let item_id = item.id;
+        self.resolving = true;
+        a.push(Action::ResolveStep {
+            item_id,
+            step,
+            query,
+        });
+    }
+    fn apply_track(&mut self, track: crate::model::Track, a: &mut Vec<Action>) {
+        let item = self.current.as_mut().unwrap();
+        let changed = !crate::model::same_request(&item.origin, &track.source);
+        item.track = track;
+        item.direct = false;
+        if changed && !item.told {
+            item.told = true;
+            let item = self.current.as_ref().unwrap();
+            a.push(Action::Notice(crate::i18n::chat_switched(
+                &item.requester,
+                &item.track.source,
+                &item.track.artist,
+                &item.track.title,
+            )));
         }
     }
     fn next(&mut self, now: i64, a: &mut Vec<Action>) {
@@ -276,11 +367,16 @@ impl Player {
             }
             Input::Skip => {
                 if let Some(i) = self.current.take() {
-                    a.push(if matches!(i.track.source, Source::YouTube { .. }) {
-                        Action::YtStop
-                    } else {
-                        Action::SpotifyPause
-                    });
+                    a.push(
+                        if matches!(
+                            i.track.source,
+                            Source::YouTube { .. } | Source::SoundCloud { .. }
+                        ) {
+                            Action::YtStop
+                        } else {
+                            Action::SpotifyPause
+                        },
+                    );
                     Self::cancel(i, CancelReason::RemovedByStreamer, &mut a);
                     self.next(now, &mut a);
                 }
@@ -313,11 +409,11 @@ impl Player {
                         self.anchor = now;
                         self.mode = Mode::Playing;
                     }
-                    if self.yt() && !pause && self.needs_unmute {
+                    if self.widget() && !pause && self.needs_unmute {
                         a.push(Action::YtUnmute);
                         self.needs_unmute = false;
                     }
-                    a.push(match (self.yt(), pause) {
+                    a.push(match (self.widget(), pause) {
                         (true, true) => Action::YtPause,
                         (true, false) => Action::YtResume,
                         (false, true) => Action::SpotifyPause,
@@ -327,31 +423,39 @@ impl Player {
             }
             Input::PlayResult { item_id, result } => {
                 if self.current.as_ref().is_some_and(|i| i.id == item_id)
-                    && !self.yt()
+                    && !self.widget()
                     && !self.resolving
                 {
                     match result {
                         Ok(()) if self.mode == Mode::Playing => {}
                         Ok(()) => self.confirmed(now, &mut a),
                         Err(e) => {
-                            if e == PlayError::NoDevice {
-                                self.last_device = None;
+                            let can_move = self
+                                .current
+                                .as_ref()
+                                .is_some_and(|i| !i.started && !i.plan.is_empty());
+                            if can_move {
+                                self.advance(now, &mut a);
+                            } else {
+                                if e == PlayError::NoDevice {
+                                    self.last_device = None;
+                                }
+                                self.warn(
+                                    Some(if e == PlayError::NotStarted {
+                                        "Spotify принял команду, но не подтвердил запуск трека. Проверьте устройство воспроизведения; повторяем попытку.".into()
+                                    } else {
+                                        "Spotify: нет активного устройства / ошибка".into()
+                                    }),
+                                    &mut a,
+                                );
+                                self.schedule(now);
                             }
-                            self.warn(
-                                Some(if e == PlayError::NotStarted {
-                                    "Spotify принял команду, но не подтвердил запуск трека. Проверьте устройство воспроизведения; повторяем попытку.".into()
-                                } else {
-                                    "Spotify: нет активного устройства / ошибка".into()
-                                }),
-                                &mut a,
-                            );
-                            self.schedule(now);
                         }
                     }
                 }
             }
             Input::Yt { item_id, ev } => {
-                if self.yt() && self.current.as_ref().is_some_and(|i| i.id == item_id) {
+                if self.widget() && self.current.as_ref().is_some_and(|i| i.id == item_id) {
                     match ev {
                         YtEvent::Started { duration_ms: _ } if self.mode == Mode::Paused => {
                             self.needs_unmute = true;
@@ -377,29 +481,87 @@ impl Player {
                                 }
                             }
                         }
-                        YtEvent::Ended | YtEvent::Error => {
-                            Self::cancel(
-                                self.current.take().unwrap(),
-                                CancelReason::YtUnavailable,
-                                &mut a,
-                            );
+                        YtEvent::Ended | YtEvent::Error { .. }
+                            if self.current.as_ref().is_some_and(|i| i.started) =>
+                        {
                             self.next(now, &mut a);
                         }
+                        YtEvent::Error { code }
+                            if matches!(code, 150 | 101)
+                                && self.mode == Mode::Starting
+                                && self
+                                    .current
+                                    .as_ref()
+                                    .is_some_and(|i| !i.direct && !i.started)
+                                && matches!(
+                                    self.current.as_ref().map(|i| &i.track.source),
+                                    Some(Source::YouTube { .. })
+                                ) =>
+                        {
+                            let (item_id, video_id) = {
+                                let item = self.current.as_ref().unwrap();
+                                let Source::YouTube { video_id } = &item.track.source else {
+                                    unreachable!("guarded above")
+                                };
+                                (item.id, video_id.clone())
+                            };
+                            self.resolving = true;
+                            a.push(Action::ResolveDirect { item_id, video_id });
+                        }
+                        YtEvent::Ended | YtEvent::Error { .. } => self.advance(now, &mut a),
                     }
                 }
             }
             Input::YtPlayerConnected => {
-                if self.yt() {
-                    let i = self.current.as_ref().unwrap();
-                    if let Source::YouTube { video_id } = &i.track.source {
-                        a.push(Action::YtPlay {
-                            item_id: i.id,
-                            video_id: video_id.clone(),
-                            start_ms: self.progress(now),
-                        });
-                        if self.mode == Mode::Paused {
-                            a.push(Action::YtPause);
+                if let Some(i) = self.current.clone().filter(|_| self.widget()) {
+                    match &i.track.source {
+                        Source::YouTube { .. } if i.direct => {
+                            a.push(Action::MediaPlay { item_id: i.id });
                         }
+                        Source::YouTube { video_id } => {
+                            a.push(Action::YtPlay {
+                                item_id: i.id,
+                                video_id: video_id.clone(),
+                                start_ms: self.progress(now),
+                            });
+                        }
+                        Source::SoundCloud { url } => {
+                            a.push(Action::ScPlay {
+                                item_id: i.id,
+                                url: url.clone(),
+                            });
+                        }
+                        Source::Spotify { .. } => {}
+                    }
+                    if self.mode == Mode::Paused {
+                        a.push(Action::YtPause);
+                    }
+                }
+            }
+            Input::DirectResolved {
+                item_id,
+                duration_ms,
+            } => {
+                if self.resolving && self.current.as_ref().is_some_and(|i| i.id == item_id) {
+                    match duration_ms {
+                        Ok(Some(duration_ms)) => {
+                            let item = self.current.as_mut().unwrap();
+                            item.direct = true;
+                            item.track.duration_ms = Some(duration_ms);
+                            self.start(now, &mut a);
+                        }
+                        Ok(None) | Err(()) => self.advance(now, &mut a),
+                    }
+                }
+            }
+            Input::StepResolved { item_id, track } => {
+                if self.resolving && self.current.as_ref().is_some_and(|i| i.id == item_id) {
+                    match track {
+                        Ok(Some(track)) => {
+                            self.apply_track(track, &mut a);
+                            self.start(now, &mut a);
+                        }
+                        Ok(None) | Err(()) => self.advance(now, &mut a),
                     }
                 }
             }
@@ -431,7 +593,7 @@ impl Player {
             Input::Restore { current, queue } => {
                 self.current = current;
                 self.queue = queue;
-                if self.current.as_ref().is_some_and(|i| i.started) && !self.yt() {
+                if self.current.as_ref().is_some_and(|i| i.started) && !self.widget() {
                     self.mode = Mode::Playing;
                     self.last_progress = 0;
                     self.anchor = now;
@@ -459,7 +621,7 @@ impl Player {
                     }
                 }
                 if self.current.is_some()
-                    && !self.yt()
+                    && !self.widget()
                     && matches!(
                         self.mode,
                         Mode::Starting | Mode::Playing | Mode::Paused | Mode::Suspended
@@ -474,15 +636,21 @@ impl Player {
                                     || (self.mode == Mode::Playing
                                         && self.progress(now) >= self.duration()))
                             {
-                                self.fallback = true;
-                                self.warn(
-                                    Some("Spotify: недоступен, переход на YouTube".into()),
-                                    &mut a,
-                                );
-                                if self.mode == Mode::Starting {
-                                    self.start(now, &mut a);
+                                if self.mode == Mode::Starting
+                                    && self.current.as_ref().is_some_and(|i| !i.plan.is_empty())
+                                {
+                                    self.advance(now, &mut a);
                                 } else {
-                                    self.next(now, &mut a);
+                                    self.fallback = true;
+                                    self.warn(
+                                        Some("Spotify: недоступен, переход на YouTube".into()),
+                                        &mut a,
+                                    );
+                                    if self.mode == Mode::Starting {
+                                        self.start(now, &mut a);
+                                    } else {
+                                        self.next(now, &mut a);
+                                    }
                                 }
                             }
                         }
@@ -544,8 +712,11 @@ impl Player {
                 }
             }
             Input::Tick => {
-                if self.yt() {
-                    if self.mode == Mode::Starting && now - self.start_sent >= YT_START_TIMEOUT_MS {
+                if self.widget() {
+                    if self.mode == Mode::Starting
+                        && !self.resolving
+                        && now - self.start_sent >= YT_START_TIMEOUT_MS
+                    {
                         a.push(Action::YtStop);
                         Self::cancel(
                             self.current.take().unwrap(),
@@ -625,6 +796,10 @@ mod tests {
             requester: String::new(),
             redemption: None,
             started: false,
+            plan: vec![],
+            origin: Default::default(),
+            direct: false,
+            told: false,
         }
     }
     fn setup(yt: bool) -> Player {
@@ -1099,13 +1274,85 @@ mod tests {
             &p.step(
                 Input::Yt {
                     item_id: 1,
-                    ev: YtEvent::Error
+                    ev: YtEvent::Error { code: 100 }
                 },
                 1
             ),
-            |a| matches!(a, Action::Cancel(_, CancelReason::YtUnavailable))
+            |a| matches!(a, Action::Cancel(_, CancelReason::Unplayable))
         ));
         assert_eq!(p.mode(), Mode::Idle);
+    }
+    #[test]
+    fn embed_block_tries_the_same_video_then_the_next_service() {
+        let mut p = setup(true);
+        if let Some(item) = p.snapshot().0 {
+            let mut item = item;
+            item.plan = vec![crate::model::Step::SoundCloudSearch];
+            item.origin = crate::model::Origin::YouTube {
+                video_id: "v1".into(),
+            };
+            p.step(
+                Input::Restore {
+                    current: Some(item),
+                    queue: vec![],
+                },
+                0,
+            );
+        }
+        let a = p.step(
+            Input::Yt {
+                item_id: 1,
+                ev: YtEvent::Error { code: 150 },
+            },
+            1,
+        );
+        assert!(has(
+            &a,
+            |a| matches!(a, Action::ResolveDirect { video_id, .. } if video_id == "v1")
+        ));
+        assert!(!has(&a, |a| matches!(a, Action::Cancel(_, _))));
+        let a = p.step(
+            Input::DirectResolved {
+                item_id: 1,
+                duration_ms: Ok(Some(1000)),
+            },
+            2,
+        );
+        assert!(has(&a, |a| matches!(a, Action::MediaPlay { item_id: 1 })));
+        assert!(!has(&a, |a| matches!(a, Action::Notice(_))));
+        let mut p = setup(true);
+        if let Some(item) = p.snapshot().0 {
+            let mut item = item;
+            item.plan = vec![crate::model::Step::SoundCloudSearch];
+            p.step(
+                Input::Restore {
+                    current: Some(item),
+                    queue: vec![],
+                },
+                0,
+            );
+        }
+        p.step(
+            Input::Yt {
+                item_id: 1,
+                ev: YtEvent::Error { code: 101 },
+            },
+            1,
+        );
+        let a = p.step(
+            Input::DirectResolved {
+                item_id: 1,
+                duration_ms: Ok(None),
+            },
+            2,
+        );
+        assert!(has(&a, |a| matches!(
+            a,
+            Action::ResolveStep {
+                step: crate::model::Step::SoundCloudSearch,
+                ..
+            }
+        )));
     }
     #[test]
     fn yt_too_long_cancels() {
@@ -1139,7 +1386,7 @@ mod tests {
             p.step(
                 Input::Yt {
                     item_id: 2,
-                    ev: YtEvent::Error
+                    ev: YtEvent::Error { code: 100 }
                 },
                 1
             )
@@ -1333,7 +1580,7 @@ mod tests {
         let a = p.step(
             Input::Yt {
                 item_id: 1,
-                ev: YtEvent::Error,
+                ev: YtEvent::Error { code: 100 },
             },
             1,
         );
@@ -1468,7 +1715,7 @@ mod tests {
                 },
                 Input::Yt {
                     item_id: 99,
-                    ev: YtEvent::Error,
+                    ev: YtEvent::Error { code: 100 },
                 },
             ] {
                 assert!(p.step(input, 5000).is_empty());
@@ -1658,7 +1905,7 @@ mod tests {
             assert_eq!(
                 has(
                     &a,
-                    |a| matches!(a, Action::Cancel(i, CancelReason::YtUnavailable) if i.id == 1)
+                    |a| matches!(a, Action::Cancel(i, CancelReason::Unplayable) if i.id == 1)
                 ),
                 !started
             );

@@ -10,7 +10,13 @@ let obs = $state('');
 let logDir = $state<string | null | undefined>(undefined);
 const debugUrl = $derived(`http://127.0.0.1:${runningPort}/debug`);
 const redirect = $derived(`http://127.0.0.1:${runningPort}/callback/spotify`);
+let scSecret = $state('');
 let poll: ReturnType<typeof setInterval> | undefined;
+function saveConnections() {
+  if (scSecret) settings.soundcloud_client_secret = scSecret;
+  save();
+  scSecret = '';
+}
 function stopPoll() { clearInterval(poll); poll = undefined; }
 async function checkTwitch() { twitchConnected = await api.twitch_login_poll(); if (twitchConnected) { device = null; stopPoll(); } }
 async function startTwitch() {
@@ -32,7 +38,10 @@ onMount(() => { run(async () => { logDir = await api.log_dir(); }, false); run(a
 <label>{ru.clientId}<input bind:value={settings.spotify_client_id} /></label><div class="actions"><button onclick={() => run(async () => { await api.openExternal(await api.spotify_login(settings.spotify_client_id || '')); })}>{ru.spotifyLogin}</button></div>
 {#if spotify}{#if spotify.connected && spotify.premium === false}<p class="notice">{ru.premium}</p>{/if}{/if}<p class="muted">{ru.autoplay}</p></div>
 <div class="card"><header><div class="service-title"><span class="tally" class:connected={!!obs}></span><h3>{ru.obs}</h3><span class="service-state">{obs ? `${ru.connected} · ${obs}` : ru.connectionUnchecked}</span></div><div class="actions"><button onclick={save}>{ru.save}</button><button onclick={() => run(async () => { settings = await api.save_settings($state.snapshot(settings)); obs = ''; obs = await api.obs_check(); })}>{ru.check}</button></div></header><div class="obs-fields"><label>{ru.host}<input bind:value={settings.obs.host} /></label><label>{ru.obsPort}<input type="number" min="1" max="65535" bind:value={settings.obs.port} /></label><label>{ru.password}<input type="password" autocomplete="off" bind:value={settings.obs.password} /></label></div></div></div><div class="card youtube">
-<label>{ru.youtubeKey}<input type="password" autocomplete="off" bind:value={settings.youtube_api_key} /></label><p class="muted">{ru.youtubeHelp}</p><button class="primary" onclick={save}>{ru.save}</button><p class="muted">{ru.keyringHelp}</p>
+<label>{ru.youtubeKey}<input type="password" autocomplete="off" bind:value={settings.youtube_api_key} /></label><p class="muted">{ru.youtubeHelp}</p>
+<label>{ru.soundcloudId}<input autocomplete="off" bind:value={settings.soundcloud_client_id} /></label>
+<label>{ru.soundcloudSecret}<input type="password" autocomplete="off" bind:value={scSecret} /></label><p class="muted">{ru.soundcloudHelp}</p>
+<button class="primary" onclick={saveConnections}>{ru.save}</button><p class="muted">{ru.keyringHelp}</p>
 </div>
 <div class="card debug"><h3>{ru.debugTitle}</h3>
 {#if logDir}<p class="mono">{logDir}</p>{:else if logDir === null}<p>{ru.logs_unavailable}</p>{/if}

@@ -1,6 +1,6 @@
 [package]
 name = "stream-assist"
-version = "0.4.2"
+version = "0.5.0"
 description = "Stream Assist — заказ музыки и озвучка за баллы канала Twitch"
 authors = ["MushroomSquad"]
 license = "MIT"
@@ -28,7 +28,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }

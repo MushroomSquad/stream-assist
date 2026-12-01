@@ -175,16 +175,22 @@ async fn youtube_case(matched: bool) {
         &s.uri(),
         |_| {},
     );
-    let Resolution::Candidates(ts) = resolve(
+    let Resolution::Ready(prepared) = resolve(
         stream_assist_lib::request::RequestInput::YouTube("vid".into()),
         Some(&sp),
         &s.uri(),
+        None,
+        None,
     )
     .await
     .unwrap() else {
         panic!()
     };
-    assert!(matches!(&ts[0].source, Source::YouTube { video_id } if video_id == "vid"));
+    assert!(matches!(&prepared.track.source, Source::YouTube { video_id } if video_id == "vid"));
+    assert!(matches!(
+        prepared.plan.as_slice(),
+        [stream_assist_lib::model::Step::SoundCloudSearch]
+    ));
 }
 #[tokio::test]
 async fn resolve_youtube_preserves_video_even_when_spotify_has_a_match() {
@@ -215,16 +221,18 @@ async fn youtube_outage_case(connected: bool) {
         &s.uri(),
         |_| {},
     );
-    let Resolution::Candidates(ts) = resolve(
+    let Resolution::Ready(prepared) = resolve(
         stream_assist_lib::request::RequestInput::YouTube("vid".into()),
         if connected { Some(&sp) } else { None },
         &s.uri(),
+        None,
+        None,
     )
     .await
     .unwrap() else {
         panic!()
     };
-    assert!(matches!(&ts[0].source, Source::YouTube {video_id} if video_id == "vid"));
+    assert!(matches!(&prepared.track.source, Source::YouTube {video_id} if video_id == "vid"));
 }
 #[tokio::test]
 async fn resolve_youtube_without_spotify_stays_youtube() {
