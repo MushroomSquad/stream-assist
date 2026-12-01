@@ -46,6 +46,12 @@ jobs:
           workspaces: src-tauri
       - name: Пустая сборка панели для tauri-build
         run: mkdir -p build
+      - name: Каталоги для библиотек ONNX
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          # ort-sys rc.13 делает ссылки в эти каталоги и падает, если их ещё нет.
+          mkdir -p target/debug/examples target/debug/deps target/release/examples target/release/deps
       - working-directory: src-tauri
         run: cargo test --locked
 
@@ -60,5 +66,11 @@ jobs:
           workspaces: src-tauri
       - name: Пустая сборка панели для tauri-build
         run: mkdir build
+      - name: Каталоги для библиотек ONNX
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          # ort-sys rc.13 делает ссылки в эти каталоги и падает, если их ещё нет.
+          mkdir -p target/debug/examples target/debug/deps target/release/examples target/release/deps
       - working-directory: src-tauri
         run: cargo check --locked --all-targets
