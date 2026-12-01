@@ -11,11 +11,13 @@ use stream_assist_lib::voice_lab::{
     worker::*,
 };
 fn fake() -> PathBuf {
-    let p = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
+    let profile = std::env::current_exe().unwrap().ancestors().find(|dir| {
+        matches!(
+            dir.file_name().and_then(|name| name.to_str()),
+            Some("debug" | "release")
+        )
+    });
+    let p = profile
         .unwrap()
         .join("examples")
         .join(format!("vl_fake_worker{}", std::env::consts::EXE_SUFFIX));

@@ -816,6 +816,12 @@ mod tests {
     use ndarray::Array3;
     use tempfile::tempdir;
 
+    fn fake_worker() -> std::path::PathBuf {
+        super::super::profile_dir()
+            .join("examples")
+            .join(format!("vl_fake_worker{}", std::env::consts::EXE_SUFFIX))
+    }
+
     fn setup() -> (tempfile::TempDir, VoiceLab, Profile) {
         let d = tempdir().unwrap();
         let store = Store::open(d.path()).unwrap();
@@ -826,14 +832,7 @@ mod tests {
         let p = store
             .put_profile(&style, "Test", "import", None, None)
             .unwrap();
-        let exe = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(format!("vl_fake_worker{}", std::env::consts::EXE_SUFFIX));
+        let exe = fake_worker();
         let lab = VoiceLab {
             root: d.path().into(),
             store: Arc::new(std::sync::Mutex::new(store)),
@@ -908,14 +907,7 @@ mod tests {
         let (_d, lab, p) = setup();
         let mode = lab.root.join("mode");
         std::fs::write(&mode, "sleep").unwrap();
-        let exe = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(format!("vl_fake_worker{}", std::env::consts::EXE_SUFFIX));
+        let exe = fake_worker();
         let runner = Runner::new(
             exe,
             vec![(
@@ -966,14 +958,7 @@ mod tests {
     #[tokio::test]
     async fn synth_file_failure_leaves_no_file() {
         let (_d, lab, p) = setup();
-        let exe = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(format!("vl_fake_worker{}", std::env::consts::EXE_SUFFIX));
+        let exe = fake_worker();
         let runner = Runner::new(exe, vec![("VL_FAKE_MODE".into(), "crash".into())]);
         let path = lab.store.lock().unwrap().profile_path(&p);
         let out = lab.root.join("tmp/tts.wav");
@@ -1191,14 +1176,7 @@ mod tests {
     #[tokio::test]
     async fn explore_cancel_returns_partial() {
         let (_d, mut lab, a, b) = explore_setup();
-        let exe = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(format!("vl_fake_worker{}", std::env::consts::EXE_SUFFIX));
+        let exe = fake_worker();
         lab.runner = Arc::new(Runner::new(
             exe,
             vec![("VL_FAKE_MODE".into(), "batch_slow".into())],

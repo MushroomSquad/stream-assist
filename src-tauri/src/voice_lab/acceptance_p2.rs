@@ -15,12 +15,7 @@ fn fresh_lab(root: PathBuf, model: &std::path::Path) -> anyhow::Result<VoiceLab>
     fs::create_dir_all(encoder.parent().unwrap())?;
     fs::copy(model.join("speaker_encoder.onnx"), encoder)?;
     assert!(models::status(&root).encoder_installed);
-    let exe = std::env::current_exe()?
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("stream-assist{}", std::env::consts::EXE_SUFFIX));
+    let exe = super::profile_dir().join(format!("stream-assist{}", std::env::consts::EXE_SUFFIX));
     assert!(exe.is_file(), "build the real stream-assist binary first");
     Ok(VoiceLab {
         root,
