@@ -19,22 +19,28 @@ const tabs = ['now', 'rules', 'widget', 'connections', 'voice'] as const;
 const serviceIds = ['twitch', 'spotify', 'obs'] as const;
 let services = $state({ twitch: false, spotify: false, obs: false });
 const activeRules = $derived([settings.rules.music, settings.rules.tts].some(action => action.enabled && action.triggers.some(trigger => trigger.enabled)));
-let updateServices: () => Promise<void> = async () => {};
+let updateServices: (checkObs?: boolean) => Promise<void> = async () => {};
 function selectTab(next: string) {
   const leavingConnections = tab === 'connections' && next !== tab;
   tab = next;
-  if (leavingConnections) void updateServices();
+  if (leavingConnections) void updateServices(true);
 }
 function serviceStatus(service: typeof serviceIds[number]) {
   return service === 'twitch' && services.twitch && ready && activeRules
     ? ru.live : services[service] ? ru.connected : ru.disconnected;
 }
-async function refreshServices() {
-  const results = await Promise.allSettled([api.twitch_status(), api.spotify_status(), api.obs_check()]);
+async function refreshServices(checkObs: boolean) {
+  const results = await Promise.allSettled([
+    api.twitch_status(),
+    api.spotify_status(),
+    checkObs ? api.obs_check() : Promise.resolve(services.obs)
+  ]);
   return {
     twitch: results[0].status === 'fulfilled' && Boolean(results[0].value),
     spotify: results[1].status === 'fulfilled' && Boolean(results[1].value?.connected),
-    obs: results[2].status === 'fulfilled' && Boolean(results[2].value)
+    obs: checkObs
+      ? results[2].status === 'fulfilled' && Boolean(results[2].value)
+      : services.obs
   };
 }
 async function run(f: () => Promise<unknown>, clear = true) { if (clear) message = ''; try { await f(); } catch (e) { if (clear || !message) message = errorText(e); } }
@@ -47,11 +53,11 @@ onMount(() => {
   void run(async () => { const cleanup = await api.onState(s => { snapshot = s; }); if (disposed) cleanup(); else unlisten = cleanup; snapshot = await api.get_state(); });
   void load();
   let polling = false;
-  updateServices = async () => {
+  updateServices = async (checkObs = false) => {
     if (disposed || polling) return;
     polling = true;
     try {
-      const next = await refreshServices();
+      const next = await refreshServices(checkObs);
       if (!disposed) services = next;
     } catch {
       if (!disposed) services = { twitch: false, spotify: false, obs: false };
@@ -59,8 +65,8 @@ onMount(() => {
       polling = false;
     }
   };
-  void updateServices();
-  const servicePoll = setInterval(() => { void updateServices(); }, 30_000);
+  void updateServices(true);
+  const servicePoll = setInterval(() => { void updateServices(false); }, 30_000);
   return () => { disposed = true; unlisten(); clearInterval(servicePoll); };
 });
 </script>

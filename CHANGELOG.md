@@ -2,6 +2,11 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [SemVer](https://semver.org/lang/ru/).
 
+## [0.5.2] — 2026-12-01
+
+### Исправлено
+- Индикатор OBS больше не открывает сокет каждые 30 секунд. Проверка остаётся при запуске, по кнопке «Проверить» и при выходе из «Подключений».
+
 ## [0.5.1] — 2026-12-01
 
 ### Исправлено
@@ -106,3 +111,4 @@
 [0.4.2]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.4.2
 [0.5.0]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.0
 [0.5.1]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.1
+[0.5.2]: https://github.com/MushroomSquad/stream-assist/releases/tag/v0.5.2
