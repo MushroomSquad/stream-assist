@@ -94,9 +94,8 @@ pub fn init(app: &tauri::App) {
 /// Cargo 1.100 кладёт сам тест в `build/<crate>/<hash>/out`, пример и бинарь остаются в профиле.
 #[cfg(test)]
 pub(crate) fn profile_dir() -> std::path::PathBuf {
-    std::env::current_exe()
-        .expect("current exe")
-        .ancestors()
+    let exe = std::env::current_exe().expect("current exe");
+    exe.ancestors()
         .find(|dir| {
             matches!(
                 dir.file_name().and_then(|name| name.to_str()),
