@@ -30,7 +30,7 @@ Twitch EventSub ─┐                     ┌─► Spotify Web API
 | `player.rs` | Автомат очереди и сторожа. Входы `Input`, выходы `Action` |
 | `driver.rs` | Async-цикл: опрос Spotify, исполнение `Action`, приём выкупов, настройки, reconcile |
 | `music.rs` | Фича «Музыка»: `resolve` (заказ → первый трек и запасные шаги) и `decide` (лимиты → очередь/отказ) |
-| `ytdlp.rs` | Закреплённый yt-dlp из сборки: поиск `ytsearch1:` и аудиопоток уже известного ролика |
+| `ytdlp.rs` | Закреплённый yt-dlp из сборки, рядом с программой: поиск `ytsearch1:` и аудиопоток уже известного ролика |
 | `soundcloud.rs` | oEmbed ссылки и поиск `GET /tracks` с client credentials |
 | `rules.rs` | Модель правил, миграция, валидация, маршрутизация `route_reward`/`route_chat`, расчёт операций наград |
 | `rewards.rs` | Учёт жизненного цикла наград (`Lifecycle`), исполнители `ensure_reward` и `retire_reward` |
@@ -40,7 +40,7 @@ Twitch EventSub ─┐                     ┌─► Spotify Web API
 | `spotify.rs` | PKCE, токены, Web API (поиск, плеер, устройства) |
 | `twitch/` | Device Code Flow, Helix (награды, статусы выкупов, чат), EventSub WebSocket |
 | `youtube.rs` | oEmbed и поиск Data API |
-| `obs.rs` | obs-websocket v5: проверка, создание источников виджета |
+| `obs.rs` | obs-websocket v5: проверка и создание источников. Панель вызывает проверку при запуске, по кнопке «Проверить» и при уходе из «Подключений»; опрос раз в 30 с её не вызывает |
 | `server/` | axum: виджет, темы (встроенные через `include_dir` + импорт zip), WS, callback |
 | `diag.rs` | Файловый лог с ротацией, хук паники и безопасное описание HTTP-ошибок |
 | `secrets.rs` | Keyring (сервис `stream-assist`), одна очередь записи |
@@ -203,6 +203,8 @@ Svelte 5 (runes), обычный CSS без UI-библиотек. Оболоч�
 
 Прямая ссылка YouTube не подменяется записью Spotify. Поиск ролика для шага YouTube не требует ключа YouTube Data API. Поток yt-dlp не отдаётся виджету напрямую: `GET /media/{item_id}` качает только адрес, который только что вернул yt-dlp, и подставляет его заголовки. Звук по-прежнему забирает OBS. Подмена пишется в чат один раз и только если заиграло не то, что просили. yt-dlp того же ролика в чат не пишется.
 
+Бинарь — sidecar `bundle.externalBin`. Перед сборкой `npm run fetch-ytdlp` кладёт файл из `src-tauri/ytdlp.version` в `src-tauri/binaries/` (каталог в gitignore). Установщик срезает тройку цели и кладёт `yt-dlp` (на Windows `yt-dlp.exe`) рядом с программой: в AppImage это `usr/bin`, в NSIS и MSI — каталог установки. Пока AppImage запущен, этот каталог смонтирован во временной точке, часто под `/tmp`; после выхода монтирование снимается, файл остаётся внутри пакета. `ytdlp_bin` ищет короткое имя и имя с тройкой рядом с `current_exe`, затем те же имена в `resource_dir`. Нет файла — в лог `yt-dlp not found`, шаг сразу пропускается. Во время заказа бинарь не скачивается.
+
 `ResumeQueue` из `Suspended` повторяет текущий Spotify-заказ с `last_progress`,
 заново выбирая активное устройство, и сохраняет ожидающую очередь. Уже начатый
 заказ не получает повторного `Started`/`FULFILLED`.
@@ -232,7 +234,7 @@ Svelte 5 (runes), обычный CSS без UI-библиотек. Оболоч�
 ## Виджет
 
 - `GET /widget/music?part=now|queue&scale=N` — HTML активной темы.
-- `GET /widget/sdk.js` — клиент: WebSocket `/ws`, события для темы, плеер YouTube, скрытое видео потока и виджет SoundCloud в том же источнике OBS.
+- `GET /widget/sdk.js` — клиент: WebSocket `/ws`, события для темы, плеер YouTube, скрытое `<video>` потока и iframe SoundCloud в том же источнике OBS. SDK создаёт их сам и уносит за кадр.
 - `GET /media/{id}` — поток yt-dlp только для адреса, который драйвер только что сохранил, и только с локального хоста.
 - WebSocket принимает только `Origin`/`Host` `127.0.0.1|localhost:<port>`.
 - YouTube-команды получает одно соединение `role=player` — его запрашивает только
@@ -253,18 +255,20 @@ Svelte 5 (runes), обычный CSS без UI-библиотек. Оболоч�
 
 ```sh
 npm ci
+npm run fetch-ytdlp               # sidecar нужен и для cargo: tauri_build проверяет externalBin
 (cd src-tauri && cargo build --examples && cargo test)  # автомат, БД, клиенты (wiremock), сервер, Voice Lab, озвучка
 npm run check                     # svelte-check: 0 errors, 0 warnings
 node --test tests/*.mjs            # тесты контракта Voice Lab (исследование)
-npm run build                     # статическая сборка панели
+npm run build                     # статическая сборка панели, без yt-dlp
 TWITCH_CLIENT_ID=… npm run tauri dev
-TWITCH_CLIENT_ID=… npm run tauri build   # deb / rpm / AppImage на Linux
+TWITCH_CLIENT_ID=… npm run tauri build   # сам вызывает fetch-ytdlp; deb / rpm / AppImage на Linux
 ```
 
 ### CI и релизы (`.github/workflows`)
 
 - `ci.yml` — на push в `main` и PR: панель (`npm run check`, `node --test`, `npm run build`)
   и ядро (`cargo test` на Ubuntu 24.04, `cargo check --all-targets` на Windows).
+  Оба задания ядра сначала запускают `fetch-ytdlp`.
 - `release.yml` — на тег `vX.Y.Z`: `tauri-action` собирает Linux (deb, rpm, AppImage)
   и Windows (NSIS, MSI) и кладёт их в черновик релиза. `TWITCH_CLIENT_ID` —
   переменная репозитория (Client ID публичный, не секрет). Обычный черновик публикуется вручную.

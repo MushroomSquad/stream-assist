@@ -11,8 +11,8 @@
 
 ## Возможности
 
-- **Заказ музыки за баллы.** Зритель пишет название или ссылку Spotify/YouTube,
-  трек встаёт в очередь. Ссылки YouTube играют через OBS, поиск и ссылки Spotify — через Spotify стримера.
+- **Заказ музыки за баллы.** Зритель пишет название или ссылку Spotify, YouTube либо SoundCloud,
+  трек встаёт в очередь. Ссылка YouTube играет в OBS; если ролик нельзя встроить, тот же источник играет его через yt-dlp из пакета. Поиск по названию начинает с YouTube и не требует ключа Data API. Нет Spotify или ключа SoundCloud — этот шаг пропускается.
 - **Правила «триггер → действие».** Сами собираете, что запускает действие:
   награду за баллы или метку в чате (например `%` в конце сообщения).
   Лимиты, роли и кулдауны — у действия, награды их обходят.
@@ -94,8 +94,11 @@ sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchel
 ```sh
 TWITCH_CLIENT_ID=… npm run tauri dev
 npm run check && node --test tests/*.mjs
-(cd src-tauri && cargo test)
+npm run fetch-ytdlp && (cd src-tauri && cargo test)
 ```
+
+`npm run tauri build` сам скачивает закреплённый yt-dlp и кладёт его в пакет.
+`cargo test` и `cargo check` без этого файла не стартуют: Tauri проверяет sidecar ещё до компиляции.
 
 Без Tauri панель открывается в браузере на тестовых данных: `npm run dev` →
 http://127.0.0.1:1420 (`?mock=errors` — с ошибками правил).
